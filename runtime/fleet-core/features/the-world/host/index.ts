@@ -9,6 +9,10 @@ import {
 } from "@fleet-console/protocol/features/the-world/shared/world-metrics-contract";
 import {
   isWorldFishId,
+  type WorldPetRewardInput,
+  type TheWorldStateResponse,
+  WORLD_PET_FEED_TARGET,
+  WORLD_PET_SPECIES,
   MAX_CAUGHT_FISH_COUNT,
   MAX_FOCUS_DAILY_SESSIONS,
   MAX_MAILBOX_READ_KEY_LEN,
@@ -124,6 +128,16 @@ const stateUpdateSchema = z.object({
   pinnedDestinations: z.array(z.string().trim().min(1).max(MAX_PINNED_DESTINATION_LEN)).max(MAX_PINNED_DESTINATIONS).optional(),
   mailboxReadKeys: z.array(z.string().min(1).max(MAX_MAILBOX_READ_KEY_LEN)).max(MAX_MAILBOX_READ_KEYS).optional(),
   focusDailySessions: focusDailySessionsSchema.nullable().optional(),
+  petNest: z.union([
+    z.object({ action: z.literal("walk"), species: z.enum(WORLD_PET_SPECIES).nullable(), revision: z.number().int().nonnegative() }).strict(),
+    z.object({ action: z.literal("tutorial") }).strict(),
+    z.object({ action: z.literal("ackGift"), objectiveId: z.string().min(1) }).strict(),
+    z.object({
+      action: z.enum(["feed", "pet", "release"]),
+      current: z.enum(WORLD_PET_SPECIES),
+      fed: z.number().int().min(0).max(WORLD_PET_FEED_TARGET),
+    }).strict(),
+  ]).optional(),
   ifUnset: z.boolean().optional(),
 }).strict().refine(
   (data) => THE_WORLD_PERSISTED_FIELDS.some((field) => data[field] !== undefined),
@@ -141,6 +155,11 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
   const releaseChannel = stateStore && deps.events
     ? deps.events.registerSseChannel(THE_WORLD_CHANNEL)
     : null;
+
+  function publishState(response: TheWorldStateResponse): void {
+    const event: TheWorldEvent = { op: "state", ...response };
+    deps.events?.publish(THE_WORLD_CHANNEL, event);
+  }
 
   const handleMetrics: RouteHandler = async ({ req, res, pathname }) => {
     if (pathname !== THE_WORLD_METRICS_PATH) return false;
@@ -209,16 +228,7 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
         patch,
         ifUnset ? { ifUnset: true } : undefined,
       );
-      if (changed && deps.events) {
-        const event: TheWorldEvent = {
-          op: "state",
-          state: response.state,
-          persisted: response.persisted,
-          persistedFields: response.persistedFields,
-          updatedAt: response.updatedAt,
-        };
-        deps.events.publish(THE_WORLD_CHANNEL, event);
-      }
+      if (changed) publishState(response);
       deps.http.writeJson(res, 200, response);
     } catch (error) {
       const code = error instanceof Error ? error.message : "world_state_write_failed";
@@ -253,6 +263,11 @@ export function createTheWorldFeature(deps: TheWorldFeatureDeps) {
   return {
     routes,
     stateStore,
+    rewardObjective(input: WorldPetRewardInput): void {
+      if (!stateStore || (deps.isEnabled && !deps.isEnabled())) return;
+      const { response, changed } = stateStore.rewardObjective(input);
+      if (changed) publishState(response);
+    },
     invalidatePath: scanner.invalidatePath,
     dispose() {
       releaseChannel?.();

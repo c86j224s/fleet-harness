@@ -120,6 +120,161 @@ export interface WorldFocusDailySessions {
   readonly count: number;
 }
 
+export const WORLD_PET_SPECIES = [
+  "mochi", "sprout", "flame", "cloud", "chestnut", "star", "panda", "cat", "hedgehog",
+] as const;
+export const WORLD_PET_FEED_TARGET = 6;
+export type WorldPetSpecies = (typeof WORLD_PET_SPECIES)[number];
+export interface WorldPetRewardInput {
+  readonly objectiveId: string;
+  readonly title: string;
+  readonly giver: string;
+  readonly giverId?: string;
+  readonly missionCount: number;
+}
+
+export interface WorldPetGift extends WorldPetRewardInput {
+  readonly candies: number;
+  readonly egg: WorldPetSpecies | null;
+  readonly acknowledged: boolean;
+}
+
+// 다른 화면의 동일 입력이 다음 알이나 선물에 잘못 적용되지 않도록 대상을 고정한다.
+export type WorldPetCommand =
+  | { readonly action: "walk"; readonly species: WorldPetSpecies | null; readonly revision: number }
+  | { readonly action: "tutorial" }
+  | { readonly action: "ackGift"; readonly objectiveId: string }
+  | { readonly action: "feed" | "pet" | "release"; readonly current: WorldPetSpecies; readonly fed: number };
+export type WorldPetAction = Exclude<WorldPetCommand["action"], "walk"> | { walk: WorldPetSpecies | null };
+
+export interface WorldPetNest {
+  readonly released: readonly WorldPetSpecies[];
+  readonly walk?: { readonly species: WorldPetSpecies | null; readonly revision: number };
+  readonly current: WorldPetSpecies | null;
+  readonly candies: number;
+  readonly fed: number;
+  readonly feedTarget: 3 | typeof WORLD_PET_FEED_TARGET;
+  readonly hatched: boolean;
+  readonly tutorialSeen: boolean;
+  readonly gifts: readonly WorldPetGift[];
+  readonly queuedEggs: readonly WorldPetSpecies[];
+}
+
+export const EMPTY_WORLD_PET_NEST: WorldPetNest = {
+  released: [], current: null, candies: 0, fed: 0, feedTarget: WORLD_PET_FEED_TARGET, hatched: false,
+  tutorialSeen: false, gifts: [], queuedEggs: [],
+};
+
+export function isWorldPetRewardInput(value: unknown): value is WorldPetRewardInput {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const { objectiveId, title, giver, giverId, missionCount } = value as Record<string, unknown>;
+  return typeof objectiveId === "string" && objectiveId.trim().length > 0
+    && typeof title === "string" && typeof giver === "string"
+    && (giverId === undefined || typeof giverId === "string")
+    && typeof missionCount === "number" && Number.isSafeInteger(missionCount) && missionCount >= 0;
+}
+
+export function sanitizeWorldPetNest(raw: unknown): WorldPetNest | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const { released, current, candies, fed, hatched, tutorialSeen, gifts, queuedEggs,
+    feedTarget = current === null ? WORLD_PET_FEED_TARGET : 3,
+  } = raw as Record<string, unknown>;
+  if (!Array.isArray(released) || released.length > WORLD_PET_SPECIES.length) return null;
+  for (let i = 0; i < released.length; i++) {
+    if (released[i] !== WORLD_PET_SPECIES[i]) return null;
+  }
+  // 목표량이 없던 저장은 돌보던 알에 한해서만 기존 3회를 유지한다.
+  if (feedTarget !== WORLD_PET_FEED_TARGET && (feedTarget !== 3 || current === null)) return null;
+  if (typeof candies !== "number" || !Number.isSafeInteger(candies) || candies < 0
+    || typeof fed !== "number" || !Number.isInteger(fed) || fed < 0 || fed > feedTarget
+    || typeof hatched !== "boolean" || (hatched && fed !== feedTarget)) return null;
+  const expected = current === null ? null : WORLD_PET_SPECIES[released.length];
+  if (expected === undefined || current !== expected || (!current && fed !== 0)) return null;
+  // Switching companions never changes collection order or the egg in care.
+  const { walk } = raw as Partial<WorldPetNest>;
+  const validWalk = walk && Number.isSafeInteger(walk.revision) && walk.revision > 0
+    && (walk.species === null || released.includes(walk.species));
+  const progress = {
+    ...(validWalk ? { walk: { species: walk.species, revision: walk.revision } } : {}),
+    released: WORLD_PET_SPECIES.slice(0, released.length), current: expected, candies, fed, feedTarget, hatched,
+  } as const;
+  if (tutorialSeen === undefined && gifts === undefined && queuedEggs === undefined) {
+    // 구버전에서는 알과 첫 별사탕을 동시에 얻었다.
+    if (candies + fed > 3 || (candies + fed === 0) !== (current === null)) return null;
+    return { ...EMPTY_WORLD_PET_NEST, ...progress };
+  }
+  if (typeof tutorialSeen !== "boolean" || !Array.isArray(gifts) || !Array.isArray(queuedEggs)) return null;
+  const offset = released.length + Number(current !== null);
+  if ((!current && queuedEggs.length) || offset + queuedEggs.length > WORLD_PET_SPECIES.length
+    || queuedEggs.some((egg, i) => egg !== WORLD_PET_SPECIES[offset + i])) return null;
+  const history: WorldPetGift[] = [];
+  const seen = new Set<string>();
+  for (const gift of gifts) {
+    if (!isWorldPetRewardInput(gift) || seen.has(gift.objectiveId)) return null;
+    const { objectiveId, title, giver, giverId, missionCount } = gift;
+    const { egg, candies: amount, acknowledged } = gift as WorldPetGift;
+    if (typeof acknowledged !== "boolean" || (egg === null
+      ? !Number.isInteger(amount) || amount < 1 || amount > 3
+      : !WORLD_PET_SPECIES.includes(egg) || amount !== 0)) return null;
+    history.push({
+      objectiveId, title, giver, ...(giverId !== undefined ? { giverId } : {}),
+      missionCount, egg, candies: amount, acknowledged,
+    });
+    seen.add(objectiveId);
+  }
+  return { ...progress, tutorialSeen, gifts: history, queuedEggs: [...queuedEggs] };
+}
+
+export function worldPetCommand(nest: WorldPetNest, action: WorldPetAction): WorldPetCommand | null {
+  if (typeof action === "object") return { action: "walk", species: action.walk, revision: nest.walk?.revision ?? 0 };
+  switch (action) {
+    case "tutorial": return { action };
+    case "ackGift": {
+      const gift = nest.gifts.find((item) => !item.acknowledged);
+      return gift ? { action, objectiveId: gift.objectiveId } : null;
+    }
+    default: return nest.current ? { action, current: nest.current, fed: nest.fed } : null;
+  }
+}
+
+export function advanceWorldPetNest(nest: WorldPetNest, command: WorldPetCommand): WorldPetNest {
+  const { released, current, candies, fed, hatched, gifts, queuedEggs } = nest;
+  switch (command.action) {
+    case "walk":
+      if (command.revision !== (nest.walk?.revision ?? 0) || command.species === (nest.walk?.species ?? null)
+        || (command.species !== null && !released.includes(command.species))) return nest;
+      return { ...nest, walk: { species: command.species, revision: command.revision + 1 } };
+    case "tutorial":
+      return nest.tutorialSeen ? nest : { ...nest, tutorialSeen: true, candies: candies + 1 };
+    case "ackGift": {
+      const gift = gifts.find((item) => !item.acknowledged);
+      if (!gift || gift.objectiveId !== command.objectiveId) return nest;
+      return { ...nest, gifts: gifts.map((item) => item === gift ? { ...item, acknowledged: true } : item) };
+    }
+    default:
+      if (!current || command.current !== current || command.fed !== fed) return nest;
+      if (command.action === "feed" && candies > 0 && fed < nest.feedTarget) return { ...nest, candies: candies - 1, fed: fed + 1 };
+      if (command.action === "pet" && fed === nest.feedTarget && !hatched) return { ...nest, hatched: true };
+      if (command.action === "release" && hatched) {
+        return { ...nest, released: [...released, current], current: queuedEggs[0] ?? null,
+          queuedEggs: queuedEggs.slice(1), fed: 0, feedTarget: WORLD_PET_FEED_TARGET, hatched: false };
+      }
+      return nest;
+  }
+}
+
+/** 서버에서 확정한 각 단계는 한 방향으로만 진행한다. */
+export function isWorldPetNestAhead(next: WorldPetNest, prev: WorldPetNest): boolean {
+  if (next.walk?.revision !== prev.walk?.revision) return (next.walk?.revision ?? 0) > (prev.walk?.revision ?? 0);
+  if (next.gifts.length !== prev.gifts.length) return next.gifts.length > prev.gifts.length;
+  if (next.released.length !== prev.released.length) return next.released.length > prev.released.length;
+  if (next.current !== prev.current) return next.current !== null;
+  if (next.fed !== prev.fed) return next.fed > prev.fed;
+  if (next.hatched !== prev.hatched) return next.hatched;
+  if (next.tutorialSeen !== prev.tutorialSeen) return next.tutorialSeen;
+  return next.candies > prev.candies || next.gifts.some((gift, i) => gift.acknowledged && !prev.gifts[i]!.acknowledged);
+}
+
 export const THE_WORLD_PERSISTED_FIELDS = [
   "weatherMode",
   "auroraEnabled",
@@ -130,6 +285,7 @@ export const THE_WORLD_PERSISTED_FIELDS = [
   "pinnedDestinations",
   "mailboxReadKeys",
   "focusDailySessions",
+  "petNest",
 ] as const;
 
 export type TheWorldPersistedField = (typeof THE_WORLD_PERSISTED_FIELDS)[number];
@@ -407,6 +563,7 @@ export interface TheWorldPersistedState {
   readonly operationFlag: WorldOperationFlag | null;
   readonly pinnedDestinations: readonly string[];
   readonly mailboxReadKeys: readonly string[];
+  readonly petNest: WorldPetNest;
   readonly focusDailySessions: WorldFocusDailySessions | null;
   readonly updatedAt: number;
 }
@@ -422,6 +579,7 @@ export function createDefaultTheWorldPersistedState(updatedAt: number): TheWorld
     operationFlag: null,
     pinnedDestinations: [],
     mailboxReadKeys: [],
+    petNest: EMPTY_WORLD_PET_NEST,
     focusDailySessions: null,
     updatedAt,
   };
@@ -436,6 +594,7 @@ export interface TheWorldStatePatch {
   readonly operationFlag?: WorldOperationFlag | null | undefined;
   readonly pinnedDestinations?: readonly string[] | undefined;
   readonly mailboxReadKeys?: readonly string[] | undefined;
+  readonly petNest?: WorldPetCommand | undefined;
   readonly focusDailySessions?: WorldFocusDailySessions | null | undefined;
 }
 

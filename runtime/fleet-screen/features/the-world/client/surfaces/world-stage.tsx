@@ -169,6 +169,8 @@ import {
   unlockStamp,
   useCurrentZone,
   useMailboxReadKeys,
+  actOnPet,
+  usePetNest,
   useReleasedFishIds,
   useWorldStore,
   resolveWorldActorEffectiveHat,
@@ -247,6 +249,11 @@ import {
   type StandupFilterMode,
 } from "../standup/standup-status-adapter.js";
 import { WorldSkyCommand, type WorldSkyHoverTarget } from "./world-sky-command.js";
+import { petGiverId } from "../engine/pet-gift.js";
+import { WorldPetCare } from "./world-pet-care.js";
+import { WorldPetGuide } from "./world-pet-guide.js";
+import { WorldPetGiftPanel } from "./world-pet-gift.js";
+import { WorldPetNestPanel } from "./world-pet-nest.js";
 import { WorldStampBook, type WorldStampBookTab } from "./world-stamp-book.js";
 import { WorldStandupCompactBar } from "./world-standup-compact-bar.js";
 import { WorldStandupOverlay } from "./world-standup-overlay.js";
@@ -598,6 +605,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   const currentZone = useCurrentZone();
   const mailboxReadKeys = useMailboxReadKeys();
   const releasedFishIds = useReleasedFishIds();
+  const petNest = usePetNest();
+  const [petNestOpen, setPetNestOpen] = useState(false);
+  const [petGuideOpen, setPetGuideOpen] = useState(false);
   const readAdmiralLive = deps.useWorldAdmiralLive ?? useFallbackAdmiralLive;
   const admiralLive = readAdmiralLive();
   const snapshot = useWorldSnapshot(deps, isForeground, admiralLive.openAsksByCommodoreId);
@@ -1131,6 +1141,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       tNow("theWorld.stamps.unlockedToast", { title: tNow(STAMP_TITLE_KEYS[id]) }),
     );
   }, [deps, pushCelebrationToast]);
+
+  const handleOpenPetNest = useCallback(() => {
+    closeAllWorldModals();
+    closeStandup();
+    setOverviewMode(false);
+    setPondViewOpen(false);
+    setPetNestOpen(true);
+  }, []);
+  const handleClosePetNest = useCallback(() => setPetNestOpen(false), []);
 
   const handleToggleControlsGuide = useCallback(() => {
     setControlsGuideOpen((prev) => {
@@ -2018,6 +2037,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             }
           }
         },
+        petTutorialSeen: () => getWorldStoreSnapshot().petNest.tutorialSeen,
+        onPetTutorial: () => {
+          if (getWorldStoreSnapshot().petNest.tutorialSeen) return;
+          actOnPet("tutorial");
+          if (!getWorldStoreSnapshot().petNest.tutorialSeen) return;
+          playStampUnlock();
+          setPetGuideOpen(true);
+        },
         onSkyRingPass: (combo, boostTrigger) => {
           setRingComboHud({ count: combo, boost: Boolean(boostTrigger) });
           if (ringComboTimerRef.current !== null) window.clearTimeout(ringComboTimerRef.current);
@@ -2090,6 +2117,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     runtime.setCompanionActors(initial.companionActorIds);
     runtime.setAuroraEnabled(initial.auroraEnabled);
     runtime.syncPondFish(initial.releasedFishIds);
+    runtime.setPetNest(initial.petNest);
     runtime.setMailboxUnread(unreadNewsMailCountRef.current > 0);
     const flag = operationFlagRef.current;
     if (flag) {
@@ -2100,7 +2128,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       runtime.dispose();
       runtimeRef.current = null;
     };
-  }, [deps, handleFramePositions, pushToast, runtimeRetryNonce, showLandedFlightNav, triggerStamp]);
+  }, [deps, handleFramePositions, pushCelebrationToast, pushToast, runtimeRetryNonce, showLandedFlightNav, triggerStamp]);
 
   // 입장 웰컴 브리핑 (진입당 1회, 액터 로드 0.9초 후 가장 가까운 사령관이 달려와 브리핑)
   const briefingSentRef = useRef(false);
@@ -2227,13 +2255,15 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   }, [deps, isForeground, snapshot]);
 
   // 전환/시간/카메라/상호작용/오버레이 잠금 상태 동기화
-  const overlayInputLocked = store.questBoardOpen
+  const overlayBusy = store.questBoardOpen
     || store.mailboxOpen
     || store.warRoomOpen
     || store.admiralCustomizerOpen
     || store.gazetteOpen
     || store.stampBookOpen
     || controlsGuideOpen
+    || petNestOpen
+    || petGuideOpen
     || store.roundtableOpen
     || routineBoardOpen
     || store.activeRoundtableTaskforceId !== null
@@ -2244,6 +2274,13 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.debugPopoverOpen
     || store.selectedDistrictId !== null
     || pondViewOpen;
+
+  const petFieldOpen = !overlayBusy && isWorldOpen && !approvalsOpen && !store.standupOpen
+    && !store.overviewMode && !store.photoMode && !store.cinemaMode && store.interactionMode === "closed";
+  const petGift = petFieldOpen
+    ? petNest.gifts.find((gift) => !gift.acknowledged)
+    : undefined;
+  const overlayInputLocked = overlayBusy || !!petGift;
 
   const standupChatActive = store.standupOpen && store.interactionMode !== "closed";
   useEffect(() => {
@@ -2341,6 +2378,11 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
   useEffect(() => {
     runtimeRef.current?.setMailboxUnread(unreadNewsMailCount > 0);
   }, [unreadNewsMailCount]);
+
+  const giverId = petGift ? petGiverId(petGift, snapshot.actors) : undefined;
+  useEffect(() => {
+    runtimeRef.current?.setPetNest(petNest, petGift, giverId);
+  }, [petNest, petGift, giverId, runtimeRetryNonce]);
 
   useEffect(() => {
     runtimeRef.current?.syncPondFish(releasedFishIds);
@@ -3713,7 +3755,7 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   // 전역 키보드 단축키 (`use-world-shortcuts.ts`)
   useWorldShortcuts({
-    enabled: isForeground,
+    enabled: isForeground && !petNestOpen && !petGuideOpen && !petGift,
     rootRef,
     controlsGuideOpenRef,
     pondViewOpenRef,
@@ -5750,6 +5792,9 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
     || store.gazetteOpen
     || store.stampBookOpen
     || controlsGuideOpen
+    || petNestOpen
+    || petGuideOpen
+    || !!petGift
     || store.roundtableOpen
     || routineBoardOpen;
 
@@ -5986,9 +6031,10 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
 
   useEffect(() => {
     if (
-      controlsGuideOpen
+      (controlsGuideOpen || petNestOpen || petGuideOpen)
       && (
-        store.questBoardOpen
+        !isForeground
+        || store.questBoardOpen
         || store.mailboxOpen
         || store.warRoomOpen
         || store.admiralCustomizerOpen
@@ -6002,9 +6048,14 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       )
     ) {
       setControlsGuideOpen(false);
+      setPetNestOpen(false);
+      setPetGuideOpen(false);
     }
   }, [
     controlsGuideOpen,
+    petNestOpen,
+    petGuideOpen,
+    isForeground,
     store.admiralCustomizerOpen,
     store.cinemaMode,
     store.gazetteOpen,
@@ -6166,6 +6217,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
       closeStandup();
       selectDistrict(null);
       setControlsGuideOpen(false);
+      setPetNestOpen(false);
+      setPetGuideOpen(false);
       setPondViewOpen(false);
       setRoutineBoardOpen(false);
       setRoutineBoardCommodoreId(null);
@@ -6273,6 +6326,23 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
         onPointerUp={handleCanvasPointerUp}
         onContextMenu={handleCanvasContextMenu}
       />
+
+      {petFieldOpen && !petGift && (petNest.current || petNest.released.length > 0) && !runtimeError && !contextLost ? (
+        <WorldPetCare
+          runtimeRef={runtimeRef}
+          nest={petNest}
+          onWalk={(walk) => actOnPet({ walk })}
+          locale={locale}
+          onAction={(action) => {
+            const live = getWorldStoreSnapshot().petNest;
+            if (live.current !== petNest.current || live.fed !== petNest.fed || live.hatched !== petNest.hatched) return;
+            actOnPet(action);
+            if (action === "release" && petNest.current && getWorldStoreSnapshot().petNest.current !== petNest.current) {
+              pushCelebrationToast(t("theWorld.pet.released", { name: t(`theWorld.pet.${petNest.current}`) }));
+            }
+          }}
+        />
+      ) : null}
 
       {/* Electron Desktop 상단 52px 빈 영역 창 드래그 띠 — 목표 보드와 동일하게 중앙 여백으로 창을 끌고,
           뒤따르는 모든 HUD·버튼·팝오버·드로어·모달은 no-drag로 클릭·호버를 유지한다. */}
@@ -7177,6 +7247,8 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
             onTriggerEmote={handleTriggerEmote}
             onToggleControlsGuide={handleToggleControlsGuide}
             controlsGuideOpen={controlsGuideOpen}
+            onOpenPetNest={handleOpenPetNest}
+            petCandies={petNest.candies}
             debugPanelVisible={debugPanelVisible}
           />
           {snapshot.villages.length === 0 && !store.photoMode && !store.cinemaMode && !anyModalOpen && !store.overviewMode && store.interactionMode === "closed" ? (
@@ -7430,6 +7502,29 @@ export default function WorldStage({ deps }: { readonly deps: TheWorldClientDeps
               onClose={handleCloseRoutineBoard}
               onVisitVillage={handleVisitWindmill}
               onOpenDialogue={handleOpenDistrictDialogue}
+            />
+          ) : null}
+          {petGuideOpen ? (
+            <WorldPetGuide locale={locale ?? "en"} onClose={() => setPetGuideOpen(false)} />
+          ) : null}
+          {petGift ? (
+            <WorldPetGiftPanel
+              key={petGift.objectiveId}
+              gift={petGift}
+              queued={!!petGift.egg && petNest.queuedEggs.includes(petGift.egg)}
+              locale={locale}
+              onClose={() => {
+                const pending = getWorldStoreSnapshot().petNest.gifts.find((gift) => !gift.acknowledged);
+                if (pending?.objectiveId === petGift.objectiveId) actOnPet("ackGift");
+              }}
+            />
+          ) : null}
+          {petNestOpen ? (
+            <WorldPetNestPanel
+              locale={locale}
+              nest={petNest}
+              onWalk={(walk) => actOnPet({ walk })}
+              onClose={handleClosePetNest}
             />
           ) : null}
           {store.stampBookOpen ? (

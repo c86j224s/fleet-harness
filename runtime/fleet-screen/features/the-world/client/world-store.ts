@@ -16,6 +16,14 @@ import type {
   CommodoreWorldState,
 } from "@fleet-console/protocol/features/commodore/shared/contracts/types";
 import {
+  advanceWorldPetNest,
+  worldPetCommand,
+  type WorldPetCommand,
+  EMPTY_WORLD_PET_NEST,
+  isWorldPetNestAhead,
+  sanitizeWorldPetNest,
+  type WorldPetAction,
+  type WorldPetNest,
   DEFAULT_WORLD_AURORA_ENABLED,
   DEFAULT_WORLD_WEATHER_MODE,
   MAX_DISTRICT_NOTE_LEN,
@@ -969,6 +977,7 @@ export interface WorldStoreSnapshot {
   readonly fishingPhase: WorldFishingPhase;
   readonly lastFishCatch: WorldFishCatchRecord | null;
   readonly caughtFishCounts: Readonly<Record<string, number>>;
+  readonly petNest: WorldPetNest;
   readonly releasedFishIds: readonly WorldFishId[];
   readonly mailboxReadKeys: readonly string[];
   readonly pinnedDestinations: readonly string[];
@@ -1132,6 +1141,7 @@ function createInitialWorldState(server: ServerStore | null, prefs: DeviceWorldP
     fishingPhase: "idle",
     lastFishCatch: null,
     caughtFishCounts: readInitialCaughtFishCounts(serverStore),
+    petNest: EMPTY_WORLD_PET_NEST,
     releasedFishIds: readInitialReleasedFishIds(serverStore),
     mailboxReadKeys: readInitialMailboxReadKeys(serverStore),
     pinnedDestinations: readInitialPinnedDestinations(serverStore),
@@ -1208,6 +1218,7 @@ function createZeroWorldFieldRecord(): Record<TheWorldPersistedField, number> {
     auroraEnabled: 0,
     unlockedStamps: 0,
     caughtFishCounts: 0,
+    petNest: 0,
     releasedFishIds: 0,
     operationFlag: 0,
     pinnedDestinations: 0,
@@ -1230,6 +1241,8 @@ interface PendingSseCommodoreWorldState {
 
 interface WorldBucket {
   state: WorldStoreSnapshot;
+  confirmedPetNest: WorldPetNest;
+  readonly pendingPetCommands: WorldPetCommand[];
   focusDailySessions: WorldFocusDailySessions | null;
   warRoomViewState: WorldWarRoomViewState;
   transitionTimer: ReturnType<typeof setTimeout> | null;
@@ -1543,6 +1556,16 @@ function applyTheWorldFieldsToBucket(
   let changed = false;
 
   for (const field of options.fieldsToApply) {
+    // 선물 지급은 로컬 입력과 동시에 도착할 수 있다. 확정 상태에 아직 저장 중인 입력만 다시 적용한다.
+    if (field === "petNest") {
+      const val = sanitizeWorldPetNest(serverState.petNest);
+      if (val && isWorldPetNestAhead(val, bucket.confirmedPetNest)) {
+        bucket.confirmedPetNest = val;
+        next.petNest = bucket.pendingPetCommands.reduce(advanceWorldPetNest, val);
+        changed = true;
+      }
+      continue;
+    }
     if (options.fromSse) {
       if (bucket.worldFieldInflight[field] > 0) continue;
       if (
@@ -2226,7 +2249,8 @@ function handleTheWorldSseEvent(server: ServerStore, bucket: WorldBucket, payloa
     ...(bucket.pendingSseWorldState?.seqAtReceive ?? {}),
   };
   for (const field of fieldsToApply) {
-    if (bucket.worldFieldInflight[field] > 0) {
+    // 둥지는 확정 상태에 대기 중인 입력을 다시 적용하므로 수신을 미루지 않는다.
+    if (field !== "petNest" && bucket.worldFieldInflight[field] > 0) {
       deferredFields.add(field);
       seqAtReceive[field] = bucket.worldFieldSeq[field];
     } else {
@@ -2355,6 +2379,8 @@ function createWorldBucket(server: ServerStore | null): WorldBucket {
   const initialFocusDaily = readLegacyFocusDailySessions(readServerStorage(server));
   const bucket: WorldBucket = {
     state: createInitialWorldState(server, prefs),
+    confirmedPetNest: EMPTY_WORLD_PET_NEST,
+    pendingPetCommands: [],
     focusDailySessions: initialFocusDaily,
     warRoomViewState: DEFAULT_WAR_ROOM_VIEW_STATE,
     transitionTimer: null,
@@ -2604,6 +2630,7 @@ const selectVillageEmblems = (snap: WorldStoreSnapshot): Readonly<Record<string,
 const selectDistrictStyles = (snap: WorldStoreSnapshot): Readonly<Record<string, 0 | 1 | 2>> => snap.districtStyles;
 const selectCommodoreGifts = (snap: WorldStoreSnapshot): Readonly<Record<string, WorldAdmiralHat>> => snap.commodoreGifts;
 const selectWeatherMode = (snap: WorldStoreSnapshot): WorldWeatherMode => snap.weatherMode;
+const selectPetNest = (snap: WorldStoreSnapshot): WorldPetNest => snap.petNest;
 const selectReleasedFishIds = (snap: WorldStoreSnapshot): readonly string[] => snap.releasedFishIds;
 const selectAmbientChatCollapsed = (snap: WorldStoreSnapshot): boolean => snap.ambientChatCollapsed;
 const selectMailboxReadKeys = (snap: WorldStoreSnapshot): readonly string[] => snap.mailboxReadKeys;
@@ -2786,6 +2813,10 @@ export function useDistrictStyles(): Readonly<Record<string, 0 | 1 | 2>> {
 
 export function useCommodoreGifts(): Readonly<Record<string, WorldAdmiralHat>> {
   return useWorldSelector(selectCommodoreGifts);
+}
+
+export function usePetNest(): WorldPetNest {
+  return useWorldSelector(selectPetNest);
 }
 
 export function useReleasedFishIds(): readonly string[] {
@@ -5171,6 +5202,38 @@ export function pruneLocalSpeeches(activeActors: readonly { readonly id: string 
     localSpeeches: next,
   };
   emit();
+}
+
+// 빠른 연속 입력도 서버가 한 단계씩 검증할 수 있게 화면에는 즉시 반영하고 순차 저장한다.
+async function savePetCommands(server: ServerStore, bucket: WorldBucket): Promise<void> {
+  const pending = bucket.pendingPetCommands;
+  while (!bucket.disposed && pending.length) {
+    // 실패한 입력만 걷어 낸다. 뒤따르는 선물 확인 등 독립적인 입력은 계속 저장한다.
+    await persistWorldStatePatchToServer(server, bucket, { petNest: pending[0]! });
+    if (bucket.disposed) return;
+    pending.shift();
+    const petNest = pending.reduce(advanceWorldPetNest, bucket.confirmedPetNest);
+    if (bucket.state.petNest !== petNest) {
+      bucket.state = { ...bucket.state, petNest };
+      emitBucket(bucket, server);
+    }
+  }
+}
+
+export function actOnPet(action: WorldPetAction): void {
+  const { bucket, server } = resolveBucket();
+  if (server && (!server.isOpen() || server.isReadOnly())) return;
+  const previous = bucket.state.petNest;
+  const command = worldPetCommand(previous, action);
+  if (!command) return;
+  const petNest = advanceWorldPetNest(previous, command);
+  if (petNest === previous) return;
+  bucket.state = { ...bucket.state, petNest };
+  if (server) {
+    bucket.pendingPetCommands.push(command);
+    if (bucket.pendingPetCommands.length === 1) void savePetCommands(server, bucket);
+  }
+  emitBucket(bucket, server);
 }
 
 export function releaseFish(fishId: string): boolean {

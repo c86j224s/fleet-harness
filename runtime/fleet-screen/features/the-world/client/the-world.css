@@ -10627,7 +10627,7 @@ html[data-window-drag="true"] .the-world-root :is(
 }
 
 .the-world-tools-popover {
-  width: min(364px, calc(100 * var(--console-vw) - 24px));
+  width: min(364px, calc(100cqi - var(--world-sidebar-inset, 0px) - 24px));
 }
 
 .the-world-tools-groups {

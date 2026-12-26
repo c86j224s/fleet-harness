@@ -175,6 +175,7 @@ export interface PlayerAndCameraController {
     readonly customizerTarget?: CustomizerCameraTarget | null | undefined;
     readonly cinemaTarget?: CinemaCameraTarget | null | undefined;
     readonly companionCount?: number | undefined;
+    readonly walkingWithPet?: boolean | undefined;
     readonly camera: PerspectiveCamera;
     readonly getGroundHeight: (x: number, z: number) => number;
     readonly resolveMovement: (curX: number, curZ: number, nextX: number, nextZ: number, radius?: number) => { x: number; z: number };
@@ -183,7 +184,7 @@ export interface PlayerAndCameraController {
     readonly onDustParticle: (x: number, y: number, z: number) => void;
     readonly onOverviewAutoExit?: (() => void) | undefined;
     readonly onJump?: (() => void) | undefined;
-    readonly onLand?: (() => void) | undefined;
+    readonly onLand?: ((newPress: boolean) => void) | undefined;
     readonly onStandUp?: (() => void) | undefined;
     readonly onStarTakeoff?: (() => void) | undefined;
     readonly onStarTakeoffCharge?: (() => void) | undefined;
@@ -760,7 +761,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     snapOnClear: boolean;
   } | null = null;
   let sittingAtCampfire = false;
-  let jumpedFromGround = false;
+  let jumpedFromGround: false | "pressed" | "held" = false;
   // 최초 스폰·리셋 직후 첫 프레임에서 cameraTarget을 보간 지연·이상치 없이 즉시 스냅한다.
   let snapCameraTargetOnNextFrame = true;
 
@@ -2282,10 +2283,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
     if (event.target instanceof HTMLElement && !event.target.closest(".the-world-root") && event.target !== document.body && event.target !== document.documentElement) {
       return;
     }
-    keys.add(event.code);
     if (event.code === "Space") {
       event.preventDefault();
+      if (event.repeat) return;
     }
+    keys.add(event.code);
   };
   const onKeyUp = (event: KeyboardEvent) => {
     if (inputSuspended) {
@@ -3517,7 +3519,7 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
             player.vy = 7.1;
             player.onGround = false;
             player.landSquash = 0;
-            jumpedFromGround = true;
+            jumpedFromGround = spaceEdge ? "pressed" : "held";
             opts.onJump?.();
           }
         }
@@ -3556,10 +3558,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
           player.vy = 0;
           player.onGround = true;
           if (!wasOnGround && jumpedFromGround) {
+            const newPress = jumpedFromGround === "pressed";
             jumpedFromGround = false;
             player.landSquash = 1.0;
             opts.onDustParticle(player.x, gy + 0.06, player.z);
-            opts.onLand?.();
+            opts.onLand?.(newPress);
           }
         }
         player.playerJumpY = Math.max(0, player.y - gy);
@@ -4321,7 +4324,11 @@ export function createPlayerAndCameraController(): PlayerAndCameraController {
         ? Math.sin(Math.min(1, player.takeoffProgress / 0.86) * Math.PI)
         : 0;
 
-      const focusDist = interactingClose ? Math.min(camDist, 7.6) : camDist;
+      // Leave room for a trailing pet on narrow panes without steering it
+      // toward the camera. Keep close-ups and explicit zoom changes available.
+      const petRoom = opts.walkingWithPet && !player.flying && !interactingClose
+        ? Math.min(0.55, Math.max(0, (0.75 - opts.camera.aspect) * 1.5)) : 0;
+      const focusDist = interactingClose ? Math.min(camDist, 7.6) : camDist * (1 + petRoom);
       const desiredEffDist =
         customizerFraming
           ? 3.85

@@ -163,6 +163,7 @@ export interface ObjectiveStoreOptions {
   readonly dirOf: (commodoreId: string) => string | null;
   readonly commodoreIds?: () => readonly string[];
   readonly objectiveRecords: { get(id: string): ObjectiveRecord | null; list(): readonly ObjectiveRecord[]; describe?(id: string): ObjectiveDescription | null; readonly groups?: { get(id: string): { readonly commodoreId: string } | null } };
+  readonly onCompleted?: ((objective: Objective) => void) | undefined;
   readonly emit: (event: ObjectiveEvent, source?: "pr-observation") => void;
   readonly now?: () => number;
   /** 떠 있는 채팅의 호스트 좌표 — 턴 뒤 예약이 적용됐는지 투영이 가른다. 떠 있는 채팅이 아니거나 모르면 null. */
@@ -1219,7 +1220,13 @@ export function createObjectiveStore(options: ObjectiveStoreOptions): ObjectiveS
     // 따로 만든 Objective 의 첫 편집 — 여기서 레코드가 된다. 지금 서 있는 가상 자리를 그대로 굳혀 자리가 흔들리지 않게
     // 하고, 그래도 화면이 서버와 어긋나지 않도록 보드 줄을 함께 방송한다.
     const next = recorded ? ordered : { ...ordered, rank: virtualRank(node!), enlisted: true };
-    return commit(commodoreId, next, !recorded, touch, source) ?? project(next, node);
+    const result = commit(commodoreId, next, !recorded, touch, source) ?? project(next, node);
+    // 저장이 끝난 완료 전이만 알린다. 복원·조회·화면 재방송은 완료가 아니다.
+    if (!stored.done && result.done) {
+      try { options.onCompleted?.(result); }
+      catch { console.warn("[objectives] completion listener failed"); }
+    }
+    return result;
   };
 
   const resultChecked = <T>(run: () => T): T => {

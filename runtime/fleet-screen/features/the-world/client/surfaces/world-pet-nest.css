@@ -1,0 +1,252 @@
+.the-world-nest-overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px;
+  background: var(--dialog-scrim);
+  backdrop-filter: var(--dialog-scrim-backdrop);
+  -webkit-app-region: no-drag;
+}
+
+.the-world-nest {
+  --nest-straw: color-mix(in oklab, var(--id-amber), white 20%);
+  --nest-twig: color-mix(in oklab, var(--id-amber), black 34%);
+  --nest-shine: color-mix(in oklab, var(--id-amber), white 62%);
+  --nest-leaf: color-mix(in oklab, var(--id-moss), white 38%);
+  width: min(392px, 100%);
+  box-sizing: border-box;
+  max-height: calc(100dvh - 24px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 14px 20px 18px;
+  border-radius: 24px;
+  color: var(--text-primary);
+  background: var(--dialog-face);
+  box-shadow: var(--dialog-surface-shadow);
+  text-align: center;
+  font-size: var(--t-base);
+  line-height: 1.5;
+}
+
+.the-world-nest header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.the-world-nest h2 {
+  font-size: var(--t-lg);
+  margin: 0;
+}
+
+.the-world-nest button {
+  border: 0;
+  display: inline-grid;
+  place-items: center;
+  color: inherit;
+  font: inherit;
+  background: transparent;
+  border-radius: 20px;
+  padding: 0;
+  cursor: pointer;
+}
+
+.the-world-nest header button {
+  width: 34px;
+  height: 34px;
+}
+
+.the-world-nest button:enabled:hover { box-shadow: inset 0 0 0 120px var(--wash-hover); }
+.the-world-nest button:focus-visible { outline: none; box-shadow: var(--focus-face); }
+@media (forced-colors: active) {
+  .the-world-nest button:focus-visible { outline: 2px solid Highlight; }
+}
+
+.the-world-nest [data-species="mochi"] { --species-x: 0%; --species-tone: var(--id-rose); }
+.the-world-nest [data-species="sprout"] { --species-x: 12.5%; --species-tone: var(--id-moss); }
+.the-world-nest [data-species="flame"] { --species-x: 25%; --species-tone: var(--id-amber); }
+.the-world-nest [data-species="cloud"] { --species-x: 37.5%; --species-tone: var(--id-plum); }
+.the-world-nest [data-species="chestnut"] { --species-x: 50%; --species-tone: var(--id-amber); }
+.the-world-nest [data-species="star"] { --species-x: 62.5%; --species-tone: var(--id-cerulean); }
+.the-world-nest [data-species="panda"] { --species-x: 75%; --species-tone: var(--id-moss); }
+.the-world-nest [data-species="cat"] { --species-x: 87.5%; --species-tone: var(--id-rose); }
+.the-world-nest [data-species="hedgehog"] { --species-x: 100%; --species-tone: var(--id-amber); }
+
+.the-world-nest-scene {
+  position: relative;
+  height: clamp(140px, 32dvh, 220px);
+  margin: 6px 0 12px;
+  border-radius: 20px;
+  background:
+    radial-gradient(ellipse at 50% 85%, color-mix(in oklab, var(--id-moss) 28%, transparent), transparent 60%),
+    radial-gradient(ellipse at 50% 40%, rgb(255 255 255 / 20%), transparent 62%),
+    color-mix(in oklab, var(--species-tone, var(--id-amber)) 19%, transparent);
+  overflow: hidden;
+  user-select: none;
+}
+
+.the-world-nest-bed, .the-world-nest-basket, .the-world-nest-occupant {
+  position: absolute;
+  left: 50%;
+  translate: -50% 0;
+}
+
+.the-world-nest-bed {
+  bottom: 12%;
+  height: 21%;
+  aspect-ratio: 4.4;
+  border-radius: 50%;
+  background: var(--nest-twig);
+  box-shadow: inset 0 6px var(--nest-straw), inset 0 11px var(--nest-shine);
+}
+
+.the-world-nest-basket {
+  bottom: 2%;
+  height: 41%;
+  pointer-events: none;
+}
+
+.the-world-nest-occupant {
+  bottom: 12%;
+  height: 86%;
+  aspect-ratio: 1.2;
+  display: grid;
+  justify-items: center;
+}
+
+.the-world-nest-occupant canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.the-world-nest-progress {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: var(--t-md);
+  font-variant-numeric: tabular-nums;
+  color: var(--text-secondary);
+}
+
+.the-world-nest-progress b { font-size: var(--t-xl); color: var(--hairline-strong); }
+.the-world-nest-progress b[data-fed="true"] { color: var(--id-amber); }
+
+.the-world-nest p {
+  margin: 6px 0 14px;
+  text-wrap: balance;
+  word-break: keep-all;
+}
+
+.the-world-nest button.the-world-nest-action {
+  min-height: 40px;
+  padding: 8px 24px;
+  background: color-mix(in oklab, var(--id-moss) 28%, var(--dialog-face));
+  font-weight: var(--weight-bold);
+}
+
+.the-world-nest footer {
+  border-top: 1px solid var(--hairline);
+  margin-top: 16px;
+  padding-top: 0;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-medium);
+}
+
+.the-world-nest-collection {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.the-world-nest i {
+  display: block;
+  margin: 0 auto 3px;
+  width: 36px;
+  aspect-ratio: 4 / 5;
+  background: url("./world-pet-nest.webp") var(--species-x) 0% / 900% 200% no-repeat;
+}
+
+.the-world-nest [data-known="true"] i, .the-world-nest i[data-known="true"] { background-position-y: 100%; }
+.the-world-nest-collection button:disabled i { filter: grayscale(1); opacity: .38; }
+.the-world-nest-occupant i { position: absolute; height: 72%; width: auto; bottom: 10%; transform-origin: bottom; }
+.the-world-nest-occupant[data-rendered] i { display: none; }
+
+.the-world-nest-stock {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 8px 0;
+  padding: 0 4px;
+  font-variant-numeric: tabular-nums;
+}
+
+.the-world-nest-stock:has(> :only-child) { justify-content: center; }
+.the-world-nest-stock strong { font-size: var(--t-md); }
+.the-world-nest-stock b { color: var(--id-amber); }
+
+.the-world-nest-collection button {
+  padding: 5px 2px;
+  border-radius: 14px;
+}
+
+.the-world-nest-collection button:disabled { cursor: default; }
+.the-world-nest-collection button[aria-pressed="true"] {
+  color: var(--text-primary);
+  background: color-mix(in oklab, var(--species-tone) 20%, transparent);
+}
+
+.the-world-nest-profile {
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+
+.the-world-nest-profile button.the-world-nest-action {
+  display: grid;
+  margin: 8px auto 12px;
+  color: var(--text-primary);
+}
+
+.the-world-nest-profile h3 {
+  text-align: center;
+  color: var(--text-primary);
+  margin: 0 0 6px;
+  font-size: var(--t-base);
+}
+
+.the-world-nest-profile details + details { border-top: 1px solid var(--hairline); }
+.the-world-nest-profile summary {
+  color: var(--text-primary);
+  padding: 10px 0;
+  cursor: pointer;
+}
+
+.the-world-pet-record {
+  display: grid;
+  gap: 2px;
+  padding: 4px 0 12px;
+  overflow-wrap: anywhere;
+  color: var(--text-secondary);
+}
+
+.the-world-pet-record strong { color: var(--text-primary); }
+.the-world-pet-record + .the-world-pet-record { border-top: 1px dashed var(--hairline); padding-top: 10px; }
+
+.the-world-nest-profile summary:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-face);
+  border-radius: 8px;
+}
+
+@media (forced-colors: active) {
+  .the-world-nest-profile summary:focus-visible { outline: 2px solid Highlight; }
+}
+
+@media (max-width: 360px) {
+  .the-world-nest { padding-inline: 12px; }
+  .the-world-nest-stock { justify-content: center; }
+  .the-world-nest-collection { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

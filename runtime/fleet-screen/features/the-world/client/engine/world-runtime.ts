@@ -1,3 +1,4 @@
+import type { WorldPetGift, WorldPetNest, WorldPetSpecies } from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import {
   ACESFilmicToneMapping,
   AdditiveBlending,
@@ -32,6 +33,8 @@ import {
   Raycaster,
   Scene,
   ShaderMaterial,
+  Shape,
+  ShapeGeometry,
   SphereGeometry,
   SRGBColorSpace,
   Vector2,
@@ -99,6 +102,10 @@ import { createChoreographyDirector } from "./choreography-director.js";
 import { PLAZA_LAYOUT } from "./plaza-layout.js";
 import type { StandupActorPresentationState } from "../standup/standup-choreography-hook.js";
 import type { RoundtableActorPresentationState } from "../roundtable/roundtable-choreography-hook.js";
+import { createPetCare } from "./pet-care.js";
+import { createPetGift } from "./pet-gift.js";
+import type { PetAnchor } from "./pet-interaction.js";
+import { createPetWalk } from "./pet-walk.js";
 import { GLSL3_TONEMAP_AND_COLORSPACE } from "./meadow-shaders.js";
 import {
   createFishingController,
@@ -340,6 +347,10 @@ export interface WorldRuntimeConfig {
   readonly onCompanionDutyReturn?: ((actorId: string, actorName: string) => void) | undefined;
   /** 하늘 순찰 중 별빛 링을 통과할 때 누적 콤보와 부스트 발동 여부를 전달한다. */
   readonly onSkyRingPass?: ((combo: number, boostTrigger: boolean) => void) | undefined;
+  /** 아기 둥지 안내를 이미 열람했는지 착지 시점에 확인한다. */
+  readonly petTutorialSeen?: (() => boolean) | undefined;
+  /** 직접 점프 착지를 2초 이내 간격으로 세 번 이어가면 호출한다. */
+  readonly onPetTutorial?: (() => void) | undefined;
   /** 별똥별 유성 급강하로 지면에 착지한 순간 호출된다 (`fromSky === true`일 때만 실제 하늘 비행 착지). */
   readonly onMeteorLanded?: ((fromSky: boolean, x: number, z: number) => void) | undefined;
   /** 중앙 광장 함대 소집 종 근접 여부가 바뀔 때 호출된다(edge-triggered). */
@@ -371,6 +382,11 @@ export interface WorldRuntimeConfig {
 
 export interface WorldRuntimeHandle {
   applySnapshot(snapshot: WorldSnapshot): void;
+  setPetNest(nest: WorldPetNest, gift?: WorldPetGift, giverId?: string): void;
+  patPet(kind: WorldPetSpecies): void;
+  getPetAnchor(kind: WorldPetSpecies): PetAnchor | null;
+  setPetFocused(focused: boolean, kind: WorldPetSpecies): void;
+  rubPet(progress: number): void;
   setMode(options: {
     readonly lifecycle: WorldLifecycleState;
     readonly resumeDive?: boolean | undefined;
@@ -1016,6 +1032,14 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   skyLighting.setGroundHeightSampler(meadow.getGroundHeight);
   const playerCtrl = createPlayerAndCameraController();
   const director = createChoreographyDirector(scene);
+  const petWalk = createPetWalk(scene, meadow, director);
+  const petCare = createPetCare(scene, meadow, director);
+  const walkingPet = createPetCare(scene, meadow, director, petCare.position);
+  let companion: WorldPetSpecies | null = null;
+  let currentPet: WorldPetSpecies | null = null;
+  let walkingAnchor: PetAnchor | null = null;
+  let petAnchor: PetAnchor | null = null;
+  let petGift: ReturnType<typeof createPetGift> | undefined;
   const livingWorkflowFx = createLivingWorkflowFx(scene, meadow.getGroundHeight);
   const liveActorPosScratch = { x: 0, z: 0 };
   const getLiveActorPosition = (actorId: string): { readonly x: number; readonly z: number } | null => {
@@ -1063,6 +1087,19 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   const aoPos = new Vector3();
   const aoQuat = new Quaternion();
   const aoScale = new Vector3();
+  let aoBlobCount = 0;
+
+  function addPetShadow(body: Group) {
+    if (!body.visible || aoBlobCount >= MAX_ACTOR_AO_BLOBS) return;
+    const { x, y, z } = body.position;
+    const floor = meadow.getGroundHeight(x, z);
+    const lift = Math.max(0, y - floor);
+    const radius = Math.min(1, body.scale.x * 0.72) * (1 - lift * 0.25);
+    aoMat4.makeScale(radius, 1, radius);
+    aoMat4.setPosition(x, floor + 0.032, z);
+    aoBlobInstanced.setMatrixAt(aoBlobCount, aoMat4);
+    aoOpacityArray[aoBlobCount++] = 0.46 * Math.max(0, 1 - lift);
+  }
 
   // 🌠 3D 쌍발 윙팁 별빛 리본 (Twin Wingtip Starlight Ribbons, 28세그먼트×2 0-GC 링버퍼, 지상 visible=false로 +0)
   const ribbonVertCount = METEOR_RIBBON_SEGMENTS * 2;
@@ -2576,7 +2613,21 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     }
   };
 
-  const resolvePlayerLand = (): void => {
+  // 발에 가려지지 않게 카메라 오른쪽으로 살짝 비켜 놓고, 착지 지점에서만 빛난다.
+  const glintShape = new Shape();
+  glintShape.moveTo(0, 1);
+  glintShape.quadraticCurveTo(0.1, 0.1, 0.8, 0);
+  glintShape.quadraticCurveTo(0.1, -0.1, 0, -1);
+  glintShape.quadraticCurveTo(-0.1, -0.1, -0.8, 0);
+  glintShape.quadraticCurveTo(-0.1, 0.1, 0, 1);
+  const glint = new Mesh(new ShapeGeometry(glintShape, 5),
+    new MeshBasicMaterial({ color: 0xffe38a, toneMapped: false, depthWrite: false }));
+  glint.visible = false;
+  scene.add(glint);
+  let glintTime = 0;
+  let lastJumpLandingMs = -Infinity;
+  let jumpLandingCount = 0;
+  const resolvePlayerLand = (newPress: boolean): void => {
     const px = playerCtrl.player.x;
     const py = playerCtrl.player.y;
     const pz = playerCtrl.player.z;
@@ -2603,6 +2654,26 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
           );
         }
       }
+    }
+
+    if (!newPress || !config.onPetTutorial || config.petTutorialSeen?.()) {
+      jumpLandingCount = 0;
+      return;
+    }
+    const now = performance.now();
+    jumpLandingCount = now - lastJumpLandingMs <= 2_000 ? jumpLandingCount + 1 : 1;
+    lastJumpLandingMs = now;
+    if (jumpLandingCount === 2) {
+      glint.position.setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(1.02);
+      glint.position.x += px;
+      glint.position.y = py + 0.24;
+      glint.position.z += pz;
+      glintTime = 0.65;
+      glint.visible = true;
+    } else if (jumpLandingCount === 3) {
+      jumpLandingCount = 0;
+      glint.visible = false;
+      config.onPetTutorial();
     }
   };
 
@@ -2898,6 +2969,7 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     playerUpdateScratch.customizerTarget = customizerFocusMotion ? customizerTargetScratch : null;
     playerUpdateScratch.cinemaTarget = activeCinemaTarget;
     playerUpdateScratch.companionCount = director.getCompanionActorIds().length;
+    playerUpdateScratch.walkingWithPet = !!(companion || currentPet);
     playerCtrl.update(playerUpdateScratch);
 
     // 합동 작전 원탁 회의 카메라 프레이밍: 좌측 원탁 드로어에 가리지 않도록 타깃을 왼쪽으로 보정해 정자를 드로어 오른쪽 가시 영역 가운데에 배치
@@ -3902,9 +3974,20 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     // 사령관·지휘관·구성원 포즈 갱신 · 원거리 프록시 AO · Direct-DOM 투영 계산
     // 풀 리그(제독 + 사령관/지휘관)는 mongle-actor-rig.ts 공용 contactDisc를 단일 소스로 사용해 이중 겹침을 방지한다.
     const isOpen = currentLifecycle === "open";
+    if (glint.visible) {
+      glintTime -= dt;
+      glint.visible = glintTime > 0 && !config.petTutorialSeen?.();
+      glint.quaternion.copy(camera.quaternion);
+      glint.scale.setScalar(reduceMotionNow ? 0.16 : 0.23 * Math.sin(Math.PI * Math.max(0, glintTime) / 0.65));
+    }
+    const showPets = isOpen && !customizerOpen && !pondViewOpen;
+    petGift?.update(p, camera, elapsed, reduceMotionNow, cssWidth, cssHeight);
+    petAnchor = petCare.update(dt, elapsed, p, camera, showPets && !petGift?.activeEgg, reduceMotionNow, cssWidth, cssHeight);
+    walkingAnchor = walkingPet.update(dt, elapsed, p, camera, showPets, reduceMotionNow, cssWidth, cssHeight);
+    petWalk.update(dt, elapsed, p, camera, showPets, reduceMotionNow, petCare.position(), walkingPet.position(), cssWidth, cssHeight);
     let actorCount = 0;
     let visibleCount = 0;
-    let aoBlobCount = 0;
+    aoBlobCount = 0;
     let farProxyCount = 0;
     let fullRigCount = 0;
     let structSig = isOpen ? "1" : "0";
@@ -4003,7 +4086,8 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
     const camToPlayerDz = photobombSubjectZ - camera.position.z;
     const camToPlayerLenSq = camToPlayerDx * camToPlayerDx + camToPlayerDz * camToPlayerDz;
 
-    for (const m of director.motions.values()) {
+    for (const motion of director.motions.values()) {
+      const m = petGift?.giverId === motion.spec.id ? petGift.pose(motion) : motion;
       idx += 1;
       const entry = actorRigs.get(m.spec.id);
       if (!entry) continue;
@@ -4375,6 +4459,9 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       if (farActorProxyInst.instanceColor) farActorProxyInst.instanceColor.needsUpdate = true;
     }
 
+    addPetShadow(petCare.body);
+    addPetShadow(walkingPet.body);
+    petWalk.forEachBody(addPetShadow);
     // 배치 Soft AO 접촉 그림자 업로드 (단일 InstancedMesh 1 draw call)
     aoBlobInstanced.count = aoBlobCount;
     aoBlobInstanced.visible = aoBlobCount > 0;
@@ -5639,6 +5726,37 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
   });
 
   return {
+    setPetNest(nest, gift, giverId) {
+      if (disposed) return;
+      companion = nest.walk?.species ?? null;
+      currentPet = nest.current;
+      petWalk.setReleasedPets(nest.released.filter(kind => kind !== companion));
+      walkingPet.setNest({ current: companion, hatched: true, fed: 0, feedTarget: nest.feedTarget });
+      petCare.setNest(nest);
+      const activeEgg = !!gift?.egg && gift.egg === nest.current && !nest.hatched;
+      if (petGift?.gift.objectiveId === gift?.objectiveId && petGift?.giverId === giverId && !!petGift?.activeEgg === activeEgg) return;
+      petGift?.dispose();
+      petGift = gift ? createPetGift(scene, meadow, gift, giverId, activeEgg) : undefined;
+    },
+    getPetAnchor(kind) {
+      if (kind === currentPet) return petAnchor;
+      return kind === companion ? walkingAnchor : petWalk.anchor(kind);
+    },
+    patPet(kind) {
+      if (disposed) return;
+      if (kind === currentPet) petCare.pat();
+      else if (kind === companion) walkingPet.pat();
+      else petWalk.pat(kind);
+    },
+    setPetFocused(focused, kind) {
+      if (disposed) return;
+      if (kind === currentPet) petCare.setFocused(focused);
+      else if (kind === companion) walkingPet.setFocused(focused);
+      else petWalk.focus(kind, focused);
+    },
+    rubPet(progress) {
+      if (!disposed) petCare.rub(progress);
+    },
     applySnapshot(snapshot) {
       if (!bootSnapshotReady) {
         pendingBootSnapshot = snapshot;
@@ -5650,6 +5768,10 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       const prevLifecycle = currentLifecycle;
       if (opts.timeMode !== currentTimeMode || opts.lifecycle !== currentLifecycle) {
         markShadowDirty(2);
+      }
+      if (opts.lifecycle !== "open" || opts.overlayLocked) {
+        jumpLandingCount = 0;
+        glint.visible = false;
       }
       currentLifecycle = opts.lifecycle;
       currentResumeDive = opts.resumeDive === true;
@@ -7074,6 +7196,13 @@ export function createWorldRuntime(config: WorldRuntimeConfig): WorldRuntimeHand
       groundRingGeo.dispose();
       groundRingMat.dispose();
       scene.remove(groundRingMesh);
+      glint.removeFromParent();
+      glint.geometry.dispose();
+      glint.material.dispose();
+      petWalk.dispose();
+      petCare.dispose();
+      walkingPet.dispose();
+      petGift?.dispose();
       admiralAuraFx.dispose();
       scene.remove(playerRig.group);
       playerRig.dispose();

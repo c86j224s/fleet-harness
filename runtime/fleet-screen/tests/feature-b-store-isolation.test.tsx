@@ -4,6 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { PopupLayerProvider } from "@fleet-console/ui/popup-layer";
 import { DEFAULT_EXPERIMENT_SETTINGS } from "@fleet-console/protocol/features/settings/shared/experiments";
+import {
+  advanceWorldPetNest,
+  EMPTY_WORLD_PET_NEST,
+  type WorldPetCommand,
+  type WorldPetNest,
+} from "@fleet-console/protocol/features/the-world/shared/world-state-contract";
 import { DEFAULT_FONTS } from "@fleet-console/protocol/features/settings/shared/fonts";
 import type { GlobalPluginsView } from "@fleet-console/protocol/features/commodore/shared/contracts/plugins";
 import type { ConsoleCommodoreSummary } from "@fleet-console/protocol/features/commodore/shared/contracts/theaters";
@@ -178,6 +184,7 @@ import { createTheWorldClient } from "../features/the-world/client/index.js";
 import type { TheWorldBootstrapDeps } from "../features/the-world/client/deps.js";
 import type { WorldActorConversationState } from "../features/the-world/shared/world-types.js";
 import {
+  actOnPet,
   enterTheWorld,
   exitTheWorld,
   getWorldStoreSnapshot,
@@ -1333,7 +1340,10 @@ describe("feature-b (다) store multi-server isolation", () => {
           for (const [k, v] of Object.entries(body)) {
             if (k === "ifUnset" || v === undefined) continue;
             if (isIfUnset && serverPersistedFields.has(k)) continue;
-            serverWorldState = { ...serverWorldState, [k]: v, updatedAt: Number(serverWorldState.updatedAt) + 1 };
+            const value = k === "petNest"
+              ? advanceWorldPetNest(serverWorldState.petNest as WorldPetNest, v as WorldPetCommand)
+              : v;
+            serverWorldState = { ...serverWorldState, [k]: value, updatedAt: Number(serverWorldState.updatedAt) + 1 };
             serverPersistedFields.add(k);
           }
           return Response.json({
@@ -1460,6 +1470,39 @@ describe("feature-b (다) store multi-server isolation", () => {
     expect(probe.current().focusTodaySessions).toBe(3);
     expect(testStorage!.storage.device.get("fleet.theWorld.auroraEnabled.v1")).toBeNull();
     expect(store.storage.get("fleet.theWorld.unlockedStamps.v1")).toBeNull();
+
+    // A new reward arriving during a rapid sequence survives older POST replies and SSE events.
+    const firstEgg: WorldPetNest = {
+      ...EMPTY_WORLD_PET_NEST, current: "mochi", candies: 5,
+      gifts: [{ objectiveId: "first", title: "Launch", giver: "Alpha", missionCount: 1,
+        egg: "mochi", candies: 0, acknowledged: false }],
+    };
+    serverPersistedFields.add("petNest");
+    const emitNest = (petNest: WorldPetNest) => conn.emitEvent("the-world", JSON.stringify({
+      op: "state", state: { ...serverWorldState, petNest }, persisted: true,
+      persistedFields: [...serverPersistedFields], updatedAt: serverWorldState.updatedAt,
+    }));
+    serverWorldState.petNest = firstEgg;
+    act(() => {
+      emitNest(firstEgg);
+      for (const action of ["tutorial", "tutorial", "ackGift", "feed", "feed", "feed", "feed", "feed", "feed", "feed", "pet", "release"] as const) {
+        actOnPet(action);
+      }
+      const saved = serverWorldState.petNest as WorldPetNest;
+      const rewarded: WorldPetNest = {
+        ...saved, queuedEggs: ["sprout"],
+        gifts: [...saved.gifts, { objectiveId: "second", title: "Return", giver: "Beta", missionCount: 6,
+          egg: "sprout", candies: 0, acknowledged: false }],
+      };
+      serverWorldState.petNest = rewarded;
+      emitNest(rewarded);
+      emitNest(firstEgg);
+    });
+    const secondEgg = probe.current().petNest;
+    expect(secondEgg).toMatchObject({ released: ["mochi"], current: "sprout", candies: 0, fed: 0, hatched: false,
+      tutorialSeen: true, gifts: [{ acknowledged: true }, { acknowledged: false }] });
+    await vi.waitFor(() => expect(serverWorldState.petNest).toEqual(secondEgg));
+    expect(worldPosts.filter((post) => post.petNest)).toHaveLength(10);
 
     // Populate commodore list -> triggers 1-time ifUnset migration for all 5 village fields
     act(() => {

@@ -9,6 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { EventPort, HttpPort, HttpSecurityPort } from "@fleet-console/infra/http/host-ports";
 import {
   DEFAULT_WORLD_WEATHER_MODE,
+  EMPTY_WORLD_PET_NEST,
   THE_WORLD_CHANNEL,
   THE_WORLD_STATE_PATH,
   resolveEffectiveCommodoreHat,
@@ -18,6 +19,7 @@ import { COMMODORE_CHANNEL } from "@fleet-console/protocol/features/commodore/sh
 import { createCommodoreEntities } from "../features/commodore/host/entities.js";
 import { createCommodoreRoutes } from "../features/commodore/host/routes.js";
 import { createCommodoreStore } from "../features/commodore/host/store.js";
+import { createTheWorldStateStore } from "../features/the-world/host/state-store.js";
 import { createTheWorldFeature } from "../features/the-world/host/index.js";
 import { createTheaterMetricsScanner } from "../features/the-world/host/theater-metrics.js";
 
@@ -255,12 +257,132 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
     expect((writes.at(-1)?.body as TheWorldStateResponse).state.unlockedStamps).toEqual(["first_dive", "photo_snap"]);
     expect(published.length).toBe(worldEventsBefore);
 
-    // Partial corrupt field in the-world/state.json keeps valid fields and falls back only the corrupt field.
+    // Only the host can grant rewards. A stale action cannot consume the next gift or egg.
+    const nest = () => feature.stateStore!.readState().state.petNest;
+    expect(nest()).toEqual(EMPTY_WORLD_PET_NEST);
+    const postNest = async (petNest: unknown) => {
+      nextBody = { petNest };
+      await stateRoute.handler({ req: fakeReq("POST"), res: fakeRes(), pathname: THE_WORLD_STATE_PATH });
+      return writes.at(-1);
+    };
+    const egg = { current: "mochi", candies: 1, fed: 0, hatched: false, released: [] };
+    expect((await postNest(egg))?.status).toBe(400);
+    expect((await postNest({ action: "land" }))?.status).toBe(400);
+    expect((await postNest({ action: "tutorial", gifts: [], candies: 3 }))?.status).toBe(400);
+    expect(published.length).toBe(worldEventsBefore);
+    const reward = (objectiveId: string, missionCount: number) =>
+      feature.rewardObjective({ objectiveId, title: "Launch", giver: "Alpha", giverId: "c1", missionCount });
+    await postNest({ action: "tutorial" });
+    await postNest({ action: "tutorial" });
+    reward("first", 0);
+    reward("first", 6);
+    expect(published).toHaveLength(worldEventsBefore + 2);
+    expect(published.at(-1)?.payload).toMatchObject({
+      op: "state", state: { petNest: { ...egg, tutorialSeen: true, gifts: [
+        { objectiveId: "first", title: "Launch", giver: "Alpha", giverId: "c1", missionCount: 0, egg: "mochi", candies: 0 },
+      ] } },
+    });
+    const feeding = postNest({ action: "feed", current: "mochi", fed: 0 });
+    reward("second", 6);
+    await feeding;
+    await postNest({ action: "ackGift", objectiveId: "first" });
+    await postNest({ action: "ackGift", objectiveId: "first" });
+    reward("small", 1);
+    reward("medium", 2);
+    reward("large", 4);
+    reward("third", 7);
+    reward("fourth", 6);
+    reward("fifth", 6);
+    reward("sixth", 6);
+    const sixSpeciesGifts = nest().gifts;
+    reward("seventh", 6);
+    reward("eighth", 6);
+    reward("ninth", 6);
+    reward("overflow", 6);
+    expect((await postNest({ action: "feed", current: "mochi", fed: 0, feedTarget: 3 }))?.status).toBe(400);
+    expect((await postNest({ action: "pet", current: "mochi", fed: 7 }))?.status).toBe(400);
+    await postNest({ action: "feed", current: "mochi", fed: 0 });
+    expect(nest()).toMatchObject({
+      current: "mochi", fed: 1, feedTarget: 6, candies: 9,
+      queuedEggs: ["sprout", "flame", "cloud", "chestnut", "star", "panda", "cat", "hedgehog"],
+    });
+    expect(nest().gifts.map((gift) => gift.candies)).toEqual([0, 0, 1, 2, 3, 0, 0, 0, 0, 0, 0, 0, 3]);
+    expect(nest().gifts.filter((gift) => gift.acknowledged).map((gift) => gift.objectiveId)).toEqual(["first"]);
+    for (const fed of [1, 2]) await postNest({ action: "feed", current: "mochi", fed });
+    await postNest({ action: "pet", current: "mochi", fed: 3 });
+    expect(nest().hatched).toBe(false);
+    for (const fed of [3, 4, 5]) await postNest({ action: "feed", current: "mochi", fed });
+    expect(createTheWorldStateStore({ consoleDataDir: tmpBase }).readState().state.petNest).toEqual(nest());
+    await postNest({ action: "pet", current: "mochi", fed: 6 });
+    expect(nest().hatched).toBe(true);
+    await postNest({ action: "release", current: "mochi", fed: 6 });
+    expect(nest()).toMatchObject({ current: "sprout", released: ["mochi"], candies: 4, fed: 0, feedTarget: 6, hatched: false });
+    expect(createTheWorldStateStore({ consoleDataDir: tmpBase }).readState().state.petNest).toEqual(nest());
+
+    const beforeWalk = nest();
+    await postNest({ action: "walk", species: "sprout", revision: 0 });
+    expect(nest()).toEqual(beforeWalk);
+    await postNest({ action: "walk", species: "mochi", revision: 0 });
+    await postNest({ action: "walk", species: null, revision: 0 });
+    expect(createTheWorldStateStore({ consoleDataDir: tmpBase }).readState().state.petNest)
+      .toEqual({ ...beforeWalk, walk: { species: "mochi", revision: 1 } });
+    await postNest({ action: "walk", species: null, revision: 1 });
+    expect(nest()).toEqual({ ...beforeWalk, walk: { species: null, revision: 2 } });
+
+    const previousGifts = sixSpeciesGifts.filter((gift) => gift.egg !== "chestnut" && gift.egg !== "star");
     feature.dispose();
+    const legacy = { ...egg, released: ["mochi"], current: "sprout", fed: 2 };
+    fs.writeFileSync(worldStateFile, JSON.stringify({ ...worldDisk, petNest: legacy }));
+    const migrated = createTheWorldStateStore({ consoleDataDir: tmpBase });
+    expect(migrated.readState().state.petNest).toEqual({ ...EMPTY_WORLD_PET_NEST, ...legacy, feedTarget: 3 });
+    migrated.setState({ petNest: { action: "tutorial" } });
+    expect(migrated.readState().state.petNest).toMatchObject({ ...legacy, candies: 2, tutorialSeen: true });
+
+    // Existing active eggs keep their last feeding and hatch even after a restart.
+    const prior = {
+      ...legacy, candies: 8, tutorialSeen: true, queuedEggs: ["flame", "cloud"],
+      gifts: previousGifts,
+    };
+    fs.writeFileSync(worldStateFile, JSON.stringify({ ...worldDisk, petNest: prior }));
+    const restored = createTheWorldStateStore({ consoleDataDir: tmpBase });
+    expect(restored.readState().state.petNest).toEqual({ ...prior, feedTarget: 3 });
+    restored.setState({ petNest: { action: "feed", current: "sprout", fed: 2 } });
+    const ready = createTheWorldStateStore({ consoleDataDir: tmpBase });
+    ready.setState({ petNest: { action: "pet", current: "sprout", fed: 3 } });
+    ready.setState({ petNest: { action: "release", current: "sprout", fed: 3 } });
+    expect(ready.readState().state.petNest).toEqual({
+      ...prior, released: ["mochi", "sprout"], current: "flame", queuedEggs: ["cloud"], candies: 7, fed: 0, feedTarget: 6,
+    });
+
+    // A completed collection expands only on new rewards, without replaying old objectives.
+    const special = { title: "Next", giver: "Alpha", missionCount: 6 };
+    const completed = {
+      ...prior, released: ["mochi", "sprout", "flame", "cloud", "chestnut", "star"],
+      current: null, queuedEggs: [], fed: 0, feedTarget: 6,
+      gifts: [...sixSpeciesGifts, { ...special, objectiveId: "overflow", egg: null, candies: 3, acknowledged: false }],
+    };
+    fs.writeFileSync(worldStateFile, JSON.stringify({ ...worldDisk, petNest: completed }));
+    const expanded = createTheWorldStateStore({ consoleDataDir: tmpBase });
+    expanded.rewardObjective({ ...special, objectiveId: "overflow" });
+    expect(expanded.readState().state.petNest).toEqual(completed);
+    expanded.rewardObjective({ ...special, objectiveId: "new-1" });
+    expanded.rewardObjective({ ...special, objectiveId: "new-2" });
+    expanded.rewardObjective({ ...special, objectiveId: "new-3" });
+    expect(createTheWorldStateStore({ consoleDataDir: tmpBase }).readState().state.petNest).toEqual({
+      ...completed, current: "panda", queuedEggs: ["cat", "hedgehog"],
+      gifts: [...completed.gifts,
+        { ...special, objectiveId: "new-1", egg: "panda", candies: 0, acknowledged: false },
+        { ...special, objectiveId: "new-2", egg: "cat", candies: 0, acknowledged: false },
+        { ...special, objectiveId: "new-3", egg: "hedgehog", candies: 0, acknowledged: false },
+      ],
+    });
+
+    // Partial corrupt field in the-world/state.json keeps valid fields and falls back only the corrupt field.
     fs.writeFileSync(worldStateFile, JSON.stringify({
       ...worldDisk,
       auroraEnabled: "not-a-boolean",
       operationFlag: { broken: true },
+      petNest: { ...egg, current: "cloud" },
     }), "utf8");
     const partiallyRecovered = createTheWorldFeature({
       isEnabled: () => true,
@@ -280,6 +402,8 @@ describe("createTheaterMetricsScanner — bounded Git pulse & containment", () =
       },
       persisted: true,
     });
+    expect(partiallyRecovered.stateStore?.readState().state.petNest).toEqual(EMPTY_WORLD_PET_NEST);
+    expect(partiallyRecovered.stateStore?.readState().persistedFields).not.toContain("petNest");
     expect(partiallyRecovered.stateStore?.readState().persistedFields).not.toContain("auroraEnabled");
     expect(partiallyRecovered.stateStore?.readState().persistedFields).not.toContain("operationFlag");
     partiallyRecovered.dispose();

@@ -1,0 +1,182 @@
+.the-world-pet-care {
+  position: absolute;
+  inset: 0;
+  z-index: 10;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  -webkit-app-region: no-drag;
+  --candy: color-mix(in oklab, var(--id-amber), white 26%);
+}
+
+.the-world-pet-care [hidden],
+.the-world-pet-care[hidden] {
+  display: none;
+}
+
+.the-world-care-egg,
+.the-world-care-drag {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: 50%;
+}
+
+.the-world-care-egg {
+  pointer-events: auto;
+  background: transparent;
+  padding: 0;
+  border: 0;
+  cursor: pointer;
+  aspect-ratio: 1;
+  clip-path: circle(50%);
+  touch-action: none;
+}
+
+.the-world-care-egg[data-ready="true"] {
+  cursor: grab;
+}
+
+.the-world-pet-care[data-gesture] .the-world-care-egg::after,
+.the-world-care-egg:is(:focus-visible, :hover, [aria-expanded="true"])::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: conic-gradient(var(--candy) var(--stroke, 0turn), rgb(255 255 255 / 65%) 0);
+  mask: radial-gradient(closest-side, transparent calc(100% - 4px), black calc(100% - 3px));
+}
+
+.the-world-care-egg[data-over="true"] {
+  --stroke: 1turn;
+  background: color-mix(in oklab, var(--candy) 20%, transparent);
+}
+
+.the-world-care-drag,
+.the-world-care-hud b {
+  color: var(--candy);
+  text-shadow: 0 2px 0 color-mix(in oklab, var(--id-amber), black 28%), 0 3px 5px rgb(0 0 0 / 30%);
+  font-size: var(--t-xl);
+  line-height: 1;
+}
+
+.the-world-care-drag {
+  display: none;
+  font-size: 34px;
+  z-index: 1;
+}
+
+.the-world-pet-care[data-gesture="feed"] .the-world-care-drag {
+  display: block;
+}
+
+.the-world-care-hud {
+  position: absolute;
+  bottom: min(98px, 16%);
+  left: calc(50% + var(--world-sidebar-inset, 0px) / 2);
+  transform: translateX(-50%);
+  max-width: calc(100% - var(--world-sidebar-inset, 0px) - 16px);
+  width: max-content;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  padding: 6px 14px 6px 6px;
+  border: 1px solid var(--world-hud-border, var(--hairline));
+  border-radius: 22px;
+  background: var(--world-read-glass-strong, var(--dialog-face));
+  backdrop-filter: blur(18px);
+  box-shadow: var(--world-hud-shadow, var(--dialog-surface-shadow));
+  color: var(--world-hud-ink-strong, var(--text-primary));
+  font-size: var(--t-md);
+  line-height: 1.35;
+  pointer-events: auto;
+  touch-action: none;
+}
+
+.the-world-pet-care[data-high] .the-world-care-hud {
+  top: min(90px, 16%);
+  bottom: auto;
+}
+
+.the-world-care-hud button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 40px;
+  min-width: 40px;
+  padding: 0 11px;
+  border: 0;
+  border-radius: 17px;
+  background: var(--world-hud-glass-active, var(--wash-selected));
+  color: inherit;
+  font: inherit;
+  font-weight: var(--weight-bold);
+  cursor: pointer;
+}
+
+.the-world-pet-care[data-following="true"] {
+  z-index: 11;
+}
+
+.the-world-pet-care:has(.the-world-care-hud) {
+  z-index: 12;
+}
+
+.the-world-care-hud button span {
+  color: var(--id-rose);
+}
+
+.the-world-care-hud button:hover,
+.the-world-care-hud button:focus-visible {
+  background: var(--world-hud-glass-hover, var(--wash-hover));
+  box-shadow: inset 0 0 0 2px var(--world-hud-ink, var(--text-secondary));
+}
+
+.the-world-care-hud button:has(b):enabled {
+  cursor: grab;
+}
+
+.the-world-care-hud button:disabled {
+  opacity: 0.7;
+  cursor: default;
+}
+
+.the-world-pet-care[data-gesture] :is(button, .the-world-care-egg) {
+  cursor: grabbing;
+}
+
+.the-world-care-hud strong {
+  display: block;
+  font-weight: var(--weight-bold);
+}
+
+.the-world-care-hud small {
+  color: var(--world-hud-ink, var(--text-secondary));
+  font-size: var(--t-xs);
+}
+
+.the-world-care-keys {
+  display: none;
+  margin-left: 8px;
+}
+
+.the-world-care-hud:has(:focus-visible) .the-world-care-keys {
+  display: inline;
+}
+
+/* The chat preview and map share the lower edge in compact layouts. */
+@container console-area (max-width: 1100px) {
+  .the-world-pet-care .the-world-care-hud {
+    top: 100px;
+    bottom: auto;
+  }
+
+  .the-world-pet-care:not([hidden]):has(.the-world-care-hud) ~ .the-world-proximity-dock {
+    top: 166px;
+    bottom: auto;
+  }
+}

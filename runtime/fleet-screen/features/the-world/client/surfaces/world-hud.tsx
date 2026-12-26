@@ -215,6 +215,8 @@ export interface WorldHudProps {
   readonly onSelectTimeMode?: ((mode: WorldTimeMode) => void) | undefined;
   readonly onOpenCustomizer?: (() => void) | undefined;
   readonly onTriggerEmote?: ((emote: WorldPlayerEmote) => void) | undefined;
+  readonly onOpenPetNest?: () => void;
+  readonly petCandies?: number;
   readonly onToggleControlsGuide?: (() => void) | undefined;
   readonly controlsGuideOpen?: boolean | undefined;
   readonly onOpenGazette?: (() => void) | undefined;
@@ -286,6 +288,8 @@ export const WorldHud = memo(function WorldHud({
   onSelectTimeMode,
   onOpenCustomizer,
   onTriggerEmote: _onTriggerEmote,
+  onOpenPetNest,
+  petCandies = 0,
   onToggleControlsGuide,
   controlsGuideOpen = false,
   onOpenGazette,
@@ -909,6 +913,27 @@ export const WorldHud = memo(function WorldHud({
               <div className="the-world-tools-group" data-tools-group="ops">
                 <span className="the-world-tools-group-title">{t("theWorld.tools.groupOps")}</span>
                 <div className="the-world-tools-grid">
+                  {onOpenPetNest ? (
+                    <button
+                      type="button"
+                      className="the-world-tools-item"
+                      data-tools-action="pet-nest"
+                      aria-label={t("theWorld.pet.open")}
+                      aria-haspopup="dialog"
+                      title={t("theWorld.pet.open")}
+                      onClick={(e) => {
+                        blurIfPointerClick(e);
+                        if (modalBlocked || !guardDrawerDraftBeforeSwitch()) return;
+                        closeAllPopovers();
+                        playDistrictSelect();
+                        onOpenPetNest();
+                      }}
+                    >
+                      <WorldIcon name="paw" size={16} tone="rose" />
+                      <span className="the-world-tools-item-label">{t("theWorld.pet.open")}</span>
+                      {petCandies > 0 ? <span className="the-world-tools-meta">★ {petCandies}</span> : null}
+                    </button>
+                  ) : null}
                   {onRingParadeBell ? (
                     <button
                       type="button"

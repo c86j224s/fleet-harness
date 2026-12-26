@@ -1,0 +1,102 @@
+.the-world-pet-guide-overlay {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 12px;
+  background: var(--dialog-scrim);
+  backdrop-filter: var(--dialog-scrim-backdrop);
+  -webkit-app-region: no-drag;
+}
+.the-world-pet-guide {
+  --ink: color-mix(in oklab, var(--id-amber), black 69%);
+  --twig: color-mix(in oklab, var(--id-amber), black 42%);
+  --honey: color-mix(in oklab, var(--id-amber), black 9%);
+  --straw: color-mix(in oklab, var(--id-amber), white 60%);
+  --leaf: color-mix(in oklab, var(--id-moss), white 40%);
+  --blush: color-mix(in oklab, var(--id-rose), white 45%);
+  --shade: color-mix(in oklab, var(--id-plum), white 72%);
+  --sugar: color-mix(in oklab, var(--id-amber), white 34%);
+  width: min(500px, 100%);
+  max-height: calc(100dvh - 24px);
+  box-sizing: border-box;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 0 clamp(12px, 4vw, 24px) 22px;
+  border-radius: 24px;
+  color: var(--text-primary);
+  background: var(--dialog-face);
+  box-shadow: var(--dialog-surface-shadow);
+  font-size: var(--t-base);
+  line-height: 1.5;
+}
+.the-world-pet-guide header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 14px 0;
+}
+.the-world-guide-reward {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-secondary);
+  font-size: var(--t-sm);
+  font-weight: var(--weight-bold);
+}
+.the-world-pet-guide h2 { margin: 0; font-size: var(--t-lg); }
+.the-world-pet-guide button {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+.the-world-pet-guide button:hover { background: var(--wash-hover); }
+.the-world-pet-guide button:focus-visible { outline: none; box-shadow: var(--focus-face); }
+@media (forced-colors: active) {
+  .the-world-pet-guide button:focus-visible { outline: 2px solid Highlight; }
+}
+.the-world-pet-guide ol {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 18px 14px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.the-world-pet-guide li {
+  position: relative;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+  text-align: center;
+}
+.the-world-pet-guide li svg { display: block; width: 100%; margin-bottom: 8px; }
+.the-world-pet-guide li b {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  border-radius: 50%;
+  width: 22px;
+  line-height: 22px;
+  background: white;
+  color: var(--ink);
+}
+@keyframes the-world-guide-pop {
+  0% { transform: translateY(22px) scale(.1) rotate(-32deg); opacity: 0; }
+  55% { transform: translateY(-9px) scale(1.3) rotate(12deg); opacity: 1; }
+  80% { transform: translateY(2px) scale(.95) rotate(-6deg); }
+  100% { transform: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .the-world-guide-pop { animation: the-world-guide-pop 680ms 240ms ease-out backwards; }
+}

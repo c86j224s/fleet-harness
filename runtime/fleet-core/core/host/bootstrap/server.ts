@@ -4048,6 +4048,15 @@ export function createConsoleServer(deps: ConsoleServerDeps = {}): ConsoleServer
         executionApiCatalog.push({ method: route.method, path: routePath, summary: route.summary, category: "Commodore", gate: "origin-write", transport: "http" });
       }
       objectives = createObjectivesFeature({
+        onCompleted: (objective) => {
+          theWorldFeature.rewardObjective({
+            objectiveId: objective.id,
+            title: objective.title,
+            giverId: objective.commodoreId,
+            giver: commodore?.label(objective.commodoreId) || "Commodore",
+            missionCount: objective.missions.filter((mission) => mission.done).length,
+          });
+        },
         resolveCreation: (commodoreId, theaterId) => { if (!ownership) throw new Error("objective_owner_unavailable"); if (archiveStorage.ownerRecoveryRequired(commodoreId)) throw new ObjectiveArchiveError(409, "objective_owner_recovery_required"); return ownership.creation(commodoreId, theaterId); },
         ownedTheaterIds: (commodoreId) => ownership?.theaterSummaries(commodoreId).filter((theater) => theater.status === "available").map((theater) => theater.theaterId) ?? [],
         storage: archiveStorage.board,

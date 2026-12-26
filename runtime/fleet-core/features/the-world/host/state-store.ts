@@ -3,7 +3,13 @@ import fs from "node:fs";
 import path from "node:path";
 
 import {
+  advanceWorldPetNest,
+  isWorldPetRewardInput,
+  WORLD_PET_SPECIES,
+  type WorldPetRewardInput,
   createDefaultTheWorldPersistedState,
+  sanitizeWorldPetNest,
+  type WorldPetNest,
   isWorldWeatherMode,
   sanitizeWorldCaughtFishCounts,
   sanitizeWorldFocusDailySessions,
@@ -162,6 +168,25 @@ function areFocusSessionsEqual(a: WorldFocusDailySessions | null, b: WorldFocusD
   return a.date === b.date && a.count === b.count;
 }
 
+function rewardNest(nest: WorldPetNest, input: WorldPetRewardInput): WorldPetNest {
+  if (!isWorldPetRewardInput(input) || nest.gifts.some((gift) => gift.objectiveId === input.objectiveId)) return nest;
+  const { missionCount, objectiveId, title, giver, giverId } = input;
+  const special = !nest.gifts.length || missionCount >= 6;
+  const nextIndex = nest.released.length + Number(nest.current !== null) + nest.queuedEggs.length;
+  const egg = special ? WORLD_PET_SPECIES[nextIndex] ?? null : null;
+  const candies = egg ? 0 : special || missionCount >= 4 ? 3 : missionCount >= 2 ? 2 : 1;
+  return {
+    ...nest,
+    current: nest.current ?? egg,
+    queuedEggs: nest.current && egg ? [...nest.queuedEggs, egg] : nest.queuedEggs,
+    candies: nest.candies + candies,
+    gifts: [...nest.gifts, {
+      objectiveId, title, giver, ...(giverId !== undefined ? { giverId } : {}),
+      missionCount, egg, candies, acknowledged: false,
+    }],
+  };
+}
+
 function parseKnownField<K extends TheWorldPersistedField>(
   field: K,
   rawValue: unknown,
@@ -211,6 +236,12 @@ function parseKnownField<K extends TheWorldPersistedField>(
         ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
         : { ok: false };
     }
+    case "petNest": {
+      const sanitized = sanitizeWorldPetNest(rawValue);
+      return sanitized !== null
+        ? { ok: true, value: sanitized as TheWorldPersistedState[K] }
+        : { ok: false };
+    }
     case "focusDailySessions": {
       const sanitized = sanitizeWorldFocusDailySessions(rawValue);
       return sanitized !== undefined
@@ -241,6 +272,8 @@ function areWorldFieldValuesEqual<K extends TheWorldPersistedField>(
       );
     case "operationFlag":
       return areOperationFlagsEqual(a as WorldOperationFlag | null, b as WorldOperationFlag | null);
+    case "petNest":
+      return a === b;
     case "focusDailySessions":
       return areFocusSessionsEqual(a as WorldFocusDailySessions | null, b as WorldFocusDailySessions | null);
   }
@@ -322,6 +355,12 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
     readState(): TheWorldStateResponse {
       return buildResponse(snapshot);
     },
+    rewardObjective(input: WorldPetRewardInput) {
+      const petNest = rewardNest(snapshot.state.petNest, input);
+      if (petNest === snapshot.state.petNest) return { response: buildResponse(snapshot), changed: false };
+      persistState({ ...snapshot.state, petNest, updatedAt: now() }, new Set(snapshot.persistedFields).add("petNest"));
+      return { response: buildResponse(snapshot), changed: true };
+    },
     setState(
       patch: TheWorldStatePatch,
       setOptions?: { readonly ifUnset?: boolean },
@@ -333,6 +372,15 @@ export function createTheWorldStateStore(options: TheWorldStateStoreOptions) {
       for (const field of THE_WORLD_PERSISTED_FIELDS) {
         if (!Object.hasOwn(patch, field) || patch[field] === undefined) continue;
         if (setOptions?.ifUnset && snapshot.persistedFields.has(field)) continue;
+        if (field === "petNest") {
+          const petNest = advanceWorldPetNest(snapshot.state.petNest, patch.petNest!);
+          if (petNest !== snapshot.state.petNest) {
+            nextState.petNest = petNest;
+            nextPersistedFields.add(field);
+            changed = true;
+          }
+          continue;
+        }
         const parsed = parseKnownField(field, patch[field]);
         if (!parsed.ok) continue;
         const wasPersisted = snapshot.persistedFields.has(field);

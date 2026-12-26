@@ -68,6 +68,7 @@ export type WorldIconName =
   | "cinema"
   | "music"
   | "cape"
+  | "paw"
   | "gift"
   | "pin"
   | "expand"
@@ -512,6 +513,17 @@ const ICON_PATHS: Record<WorldIconName, () => ReactElement> = {
     <>
       <path d="M8.4 5.2c1.8 1.4 5.4 1.4 7.2 0l3.4 13.4c-3.8 1.5-10.2 1.5-14 0L8.4 5.2Z" fill="currentColor" fillOpacity="0.26" />
       <path d="M9.5 5.8c1.5 1.4 3.5 1.4 5 0M12 10.2l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2Z" />
+    </>
+  ),
+  paw: () => (
+    <>
+      <g fill="currentColor" stroke="none">
+        <ellipse cx="4.6" cy="10.7" rx="2" ry="2.65" transform="rotate(-23 4.6 10.7)" />
+        <ellipse cx="9.35" cy="6" rx="2.05" ry="2.85" />
+        <ellipse cx="14.65" cy="6" rx="2.05" ry="2.85" />
+        <ellipse cx="19.4" cy="10.7" rx="2" ry="2.65" transform="rotate(23 19.4 10.7)" />
+      </g>
+      <path d="M12 11c-2.4 0-6.2 4.2-6.2 6.5 0 4.3 4.3 2 6.2 2s6.2 2.3 6.2-2C18.2 15.2 14.4 11 12 11Z" fill="currentColor" fillOpacity=".35" />
     </>
   ),
   gift: () => (
